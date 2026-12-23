@@ -10,12 +10,12 @@ import (
 type Uncertainty uint8
 
 // Metres gives the uncertainty value per TS 23.032 V19.0.0 §6.2.
-func (u Uncertainty) Metres() float64 { return 10 * (math.Pow(1.1, float64(u)) - 1) }
+func (u Uncertainty) Metres() float64 { return uncertaintyMetres[u] }
 
 // UncertaintyFromMetres rounds up per TS 23.032 V19.0.0 §6.2, whose formula defines values, not bins.
 // Rounding up never understates the supplied uncertainty.
 func UncertaintyFromMetres(r float64) (Uncertainty, error) {
-	k, e := uncertaintyCode("Uncertainty", r, 127, func(k int) float64 { return Uncertainty(k).Metres() })
+	k, e := uncertaintyCode("Uncertainty", r, uncertaintyMetres[:128])
 	return Uncertainty(k), e
 }
 
@@ -23,12 +23,12 @@ func UncertaintyFromMetres(r float64) (Uncertainty, error) {
 type HighAccuracyUncertainty uint8
 
 // Metres gives the uncertainty value per TS 23.032 V19.0.0 §6.2a.
-func (u HighAccuracyUncertainty) Metres() float64 { return 0.3 * (math.Pow(1.02, float64(u)) - 1) }
+func (u HighAccuracyUncertainty) Metres() float64 { return highAccuracyMetres[u] }
 
 // HighAccuracyUncertaintyFromMetres rounds up per TS 23.032 V19.0.0 §6.2a, whose formula defines values, not bins.
 // Rounding up never understates the supplied uncertainty.
 func HighAccuracyUncertaintyFromMetres(r float64) (HighAccuracyUncertainty, error) {
-	k, e := uncertaintyCode("High accuracy uncertainty", r, 255, func(k int) float64 { return HighAccuracyUncertainty(k).Metres() })
+	k, e := uncertaintyCode("High accuracy uncertainty", r, highAccuracyMetres[:])
 	return HighAccuracyUncertainty(k), e
 }
 
@@ -44,13 +44,7 @@ func (u ScalableUncertainty) Metres() float64 {
 	if !u.Extended {
 		return HighAccuracyUncertainty(u.K).Metres()
 	}
-	if u.K == 254 {
-		return 200
-	}
-	if u.K == 255 {
-		return math.Inf(1)
-	}
-	return 0.3 * (math.Pow(1.02594, float64(u.K)) - 1)
+	return extendedMetres[u.K]
 }
 
 // ScalableUncertaintyFromMetres rounds up per TS 23.032 V19.0.0 §§6.2a–6.2b.
@@ -70,7 +64,7 @@ func ScalableUncertaintyFromMetres(r float64, extended bool) (ScalableUncertaint
 	if r < 0 {
 		return ScalableUncertainty{}, fieldError("High accuracy uncertainty", 0, ErrOutOfRange, fmt.Sprintf("%g, want >= 0", r))
 	}
-	k := sort.Search(255, func(k int) bool { return (ScalableUncertainty{Extended: true, K: uint8(k)}).Metres() >= r })
+	k := sort.SearchFloat64s(extendedMetres[:], r)
 	return ScalableUncertainty{Extended: true, K: uint8(k)}, nil
 }
 
@@ -78,12 +72,12 @@ func ScalableUncertaintyFromMetres(r float64, extended bool) (ScalableUncertaint
 type UncertaintyAltitude uint8
 
 // Metres gives the uncertainty altitude value per TS 23.032 V19.0.0 §6.4.
-func (u UncertaintyAltitude) Metres() float64 { return 45 * (math.Pow(1.025, float64(u)) - 1) }
+func (u UncertaintyAltitude) Metres() float64 { return altitudeUncertaintyMetres[u] }
 
 // UncertaintyAltitudeFromMetres rounds up per TS 23.032 V19.0.0 §6.4, whose formula defines values, not bins.
 // Rounding up never understates the supplied uncertainty.
 func UncertaintyAltitudeFromMetres(r float64) (UncertaintyAltitude, error) {
-	k, e := uncertaintyCode("Uncertainty altitude", r, 127, func(k int) float64 { return UncertaintyAltitude(k).Metres() })
+	k, e := uncertaintyCode("Uncertainty altitude", r, altitudeUncertaintyMetres[:128])
 	return UncertaintyAltitude(k), e
 }
 
@@ -158,16 +152,16 @@ type HighAccuracyAltitude int32
 // Metres gives altitude per TS 23.032 V19.0.0 §6.3a.
 func (a HighAccuracyAltitude) Metres() float64 { return float64(a) / 128 }
 
-// HighAccuracyAltitudeFromMetres uses floor bins with codes -64000..1280000 per TS 23.032 V19.0.0 §6.3a.
+// HighAccuracyAltitudeFromMetres checks the range [-500, 10000] metres
+// (TS 23.032 V19.0.0 §6.3a) before flooring to 1/128 metre steps.
 func HighAccuracyAltitudeFromMetres(a float64) (HighAccuracyAltitude, error) {
 	if e := finiteField("Altitude", a); e != nil {
 		return 0, e
 	}
-	n := math.Floor(a * 128)
-	if n < -64000 || n > 1280000 {
-		return 0, fieldError("Altitude", 0, ErrOutOfRange, fmt.Sprintf("%g, want code -64000..1280000", a))
+	if a < -500 || a > 10000 {
+		return 0, fieldError("Altitude", 0, ErrOutOfRange, fmt.Sprintf("%g, want [-500,10000]", a))
 	}
-	return HighAccuracyAltitude(n), nil
+	return HighAccuracyAltitude(math.Floor(a * 128)), nil
 }
 
 // InnerRadius codes a radius in five-metre steps per TS 23.032 V19.0.0 §6.6.
@@ -323,13 +317,13 @@ func boundedField(field string, x, max float64, lowerOpen, upperClosed bool) err
 	return nil
 }
 
-func uncertaintyCode(field string, r float64, max int, metres func(int) float64) (int, error) {
+func uncertaintyCode(field string, r float64, metres []float64) (int, error) {
 	if e := nonnegativeField(field, r); e != nil {
 		return 0, e
 	}
-	k := sort.Search(max+1, func(k int) bool { return metres(k) >= r })
-	if k > max {
-		return 0, fieldError(field, 0, ErrOutOfRange, fmt.Sprintf("%g, want <= %g", r, metres(max)))
+	k := sort.SearchFloat64s(metres, r)
+	if k == len(metres) {
+		return 0, fieldError(field, 0, ErrOutOfRange, fmt.Sprintf("%g, want <= %g", r, metres[k-1]))
 	}
 	return k, nil
 }

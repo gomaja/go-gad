@@ -12,8 +12,14 @@
 // A value holds the coded fields, the N and K codes and flags of §6 and §8;
 // methods convert them to degrees, metres, km/h and percent. Constructors
 // such as PointFromDegrees and UncertaintyFromMetres choose the codes for
-// physical values by the bin rules of §6 and §8. Uncertainty constructors
-// round up, so a coded uncertainty is never smaller than the one given.
+// physical values by the bin rules of §6 and §8. LongitudeFromDegrees rejects
+// +180° because §6.1 has no code for it. Use −180° for the same meridian.
+// Uncertainty constructors choose the smallest code whose value is at least
+// the input, using the same nearest float64 thresholds as Metres.
+//
+// Decode, Validate and Encode accept SemiMajor < SemiMinor to preserve
+// received octets. Senders can call CheckAxes before encoding an ellipse
+// or ellipsoid to check horizontal axis order (§§5.3, 5.6).
 //
 // Every error is a *FieldError naming the field and octet; it wraps one of
 // the sentinel errors, for use with errors.Is.

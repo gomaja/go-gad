@@ -61,10 +61,23 @@ err = gad.ValidateVelocity(v) // exactly DecodeVelocity's validation
 
 Coded fields preserve accepted octets, including signed zero, confidence codes
 without information, and unspecified speed uncertainty. Constructors convert
-physical units to the specification's bins; uncertainty constructors round up.
+physical units to the specification's bins. Uncertainty constructors round up
+using the same nearest float64 thresholds as `Metres()`. Section 6.1 has no
+code for +180° longitude, so `LongitudeFromDegrees` and `PointFromDegrees`
+reject it. Use −180° for the same meridian.
+
 Every error is a `*gad.FieldError`, with a field and octet, wrapping a sentinel
 such as `gad.ErrLength` or `gad.ErrOutOfRange` for use with `errors.Is`.
 Polygon geometry constraints in TS 23.032 §5.4 are not checked.
+
+## Horizontal axis order
+
+`Decode`, `Validate` and `Encode` accept `SemiMajor < SemiMinor` and preserve
+the original order so a receiver can forward the position unchanged.
+Senders can call `gad.CheckAxes(d)` before encoding an ellipse or ellipsoid.
+It reports `gad.ErrAxisOrder` for reversed horizontal axes and
+`gad.ErrUncertaintyRange` for mismatched horizontal `Extended` flags.
+Equal axes pass. The check ignores vertical uncertainty and other shapes.
 
 ## Specifications
 

@@ -2,6 +2,7 @@ package gad_test
 
 import (
 	"math"
+	"math/big"
 	"testing"
 
 	gad "github.com/gomaja/go-gad"
@@ -30,6 +31,63 @@ func TestUncertaintyExampleTables(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TS 23.032 V19.0.0 §§6.2, 6.4, 6.2a and 6.2b. Compute C(base^K - 1)
+// exactly, rounding only the final result. Exercise the full uint8 domain
+// even for the two fields whose wire codes stop at 127.
+func TestUncertaintyTables(t *testing.T) {
+	for _, tc := range []struct {
+		clause      string
+		scale, base *big.Rat
+		metres      func(uint8) float64
+	}{
+		{"6.2", big.NewRat(10, 1), big.NewRat(11, 10), func(k uint8) float64 { return gad.Uncertainty(k).Metres() }},
+		{"6.4", big.NewRat(45, 1), big.NewRat(1025, 1000), func(k uint8) float64 { return gad.UncertaintyAltitude(k).Metres() }},
+		{"6.2a", big.NewRat(3, 10), big.NewRat(102, 100), func(k uint8) float64 { return gad.HighAccuracyUncertainty(k).Metres() }},
+		{"6.2b", big.NewRat(3, 10), big.NewRat(102594, 100000), func(k uint8) float64 {
+			return (gad.ScalableUncertainty{Extended: true, K: k}).Metres()
+		}},
+	} {
+		t.Run(tc.clause, func(t *testing.T) {
+			one, power := big.NewRat(1, 1), big.NewRat(1, 1)
+			for k := range 256 {
+				r := new(big.Rat).Sub(power, one)
+				want, _ := r.Mul(r, tc.scale).Float64()
+				if tc.clause == "6.2b" {
+					switch k {
+					case 254:
+						want = 200
+					case 255:
+						want = math.Inf(1)
+					}
+				}
+				if got := tc.metres(uint8(k)); got != want {
+					t.Fatalf("K=%d: got %.17g, want %.17g", k, got, want)
+				}
+				power.Mul(power, tc.base)
+			}
+		})
+	}
+}
+
+func TestUncertaintyBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		metres float64
+		want   gad.Uncertainty
+	}{{1.0, 1}, {1.0000000000000002, 2}, {2.1, 2}, {3.31, 3}} {
+		if got, err := gad.UncertaintyFromMetres(tc.metres); err != nil || got != tc.want {
+			t.Errorf("UncertaintyFromMetres(%g) = %d, %v, want %d", tc.metres, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		metres float64
+		want   gad.UncertaintyAltitude
+	}{{1.125, 1}, {2.278125, 2}} {
+		if got, err := gad.UncertaintyAltitudeFromMetres(tc.metres); err != nil || got != tc.want {
+			t.Errorf("UncertaintyAltitudeFromMetres(%g) = %d, %v, want %d", tc.metres, got, err, tc.want)
+		}
 	}
 }
 
@@ -104,7 +162,13 @@ func TestFieldConstructorBins(t *testing.T) {
 	}{
 		{"Orientation of major axis", func(x float64) (float64, error) { v, e := gad.OrientationFromDegrees(x); return v.Degrees(), e }, [][2]float64{{0, 0}, {.999, 0}, {1, 1}, {179, 179}, {math.Nextafter(180, 0), 179}}, []float64{-1, 180}},
 		{"Altitude", func(x float64) (float64, error) { v, e := gad.AltitudeFromMetres(x); return v.Metres(), e }, [][2]float64{{0, 0}, {math.Copysign(0, -1), math.Copysign(0, -1)}, {.99, 0}, {-1.99, -1}, {32767, 32767}, {1e100, 32767}, {-1e100, -32767}}, nil},
-		{"Altitude", func(x float64) (float64, error) { v, e := gad.HighAccuracyAltitudeFromMetres(x); return v.Metres(), e }, [][2]float64{{-500, -500}, {10000, 10000}, {1.0 / 128, 1.0 / 128}, {math.Nextafter(1.0/128, 0), 0}, {-.0001, -1.0 / 128}}, []float64{-500.01, 10000.01}},
+		{"Altitude", func(x float64) (float64, error) { v, e := gad.HighAccuracyAltitudeFromMetres(x); return v.Metres(), e },
+			[][2]float64{
+				{-500, -500}, {math.Nextafter(-500, 0), -500},
+				{10000, 10000}, {math.Nextafter(10000, 0), 10000 - 1.0/128},
+				{1.0 / 128, 1.0 / 128}, {math.Nextafter(1.0/128, 0), 0}, {-.0001, -1.0 / 128},
+			},
+			[]float64{-500.01, 10000.01, math.Nextafter(10000, math.Inf(1)), math.Nextafter(-500, math.Inf(-1))}},
 		{"Inner radius", func(x float64) (float64, error) { v, e := gad.InnerRadiusFromMetres(x); return v.Metres(), e }, [][2]float64{{0, 0}, {4.99, 0}, {5, 5}, {327675, 327675}, {1e100, 327675}}, []float64{-1}},
 		{"Offset angle", func(x float64) (float64, error) { v, e := gad.OffsetAngleFromDegrees(x); return v.Degrees(), e }, [][2]float64{{0, 0}, {1.999, 0}, {2, 2}, {359.999, 358}}, []float64{-1, 360}},
 		{"Included angle", func(x float64) (float64, error) { v, e := gad.IncludedAngleFromDegrees(x); return v.Degrees(), e }, [][2]float64{{math.SmallestNonzeroFloat64, 2}, {.0001, 2}, {2, 2}, {2.0001, 4}, {360, 360}}, []float64{0, -1, math.Nextafter(360, math.Inf(1))}},
