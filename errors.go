@@ -6,8 +6,10 @@ import (
 	"strings"
 )
 
-// Coding errors identify failures under TS 23.032 V19.0.0 §§6–8.
+// Errors identify failures under TS 23.032 V19.0.0 §§5–8.
 var (
+	// ErrAxisOrder reports reversed horizontal axes in CheckAxes (§§5.3, 5.6).
+	ErrAxisOrder = errors.New("gad: semi-minor uncertainty exceeds semi-major")
 	// ErrLength reports an incorrect octet count under TS 23.032 V19.0.0 §§7–8.
 	ErrLength = errors.New("gad: invalid length")
 	// ErrShapeTypeInvalid reports a reserved shape under TS 23.032 V19.0.0 §7.2.
@@ -24,7 +26,7 @@ var (
 	ErrUncertaintyRange = errors.New("gad: semi-major and semi-minor uncertainty ranges differ")
 )
 
-// FieldError locates a coding failure in TS 23.032 V19.0.0 §§6–8.
+// FieldError locates a field failure in TS 23.032 V19.0.0 §§5–8.
 type FieldError struct {
 	// Field is the figure label or the shape/velocity name for length errors.
 	Field string

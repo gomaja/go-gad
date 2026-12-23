@@ -268,7 +268,7 @@ func TestCrosscheck(t *testing.T) {
 	if generator.Seed != 230321900 {
 		t.Fatalf("generator seed %d, want 230321900", generator.Seed)
 	}
-	var valid, invalid, rawFields, conversions, skipped, libVectors, libFields, libDecoded, l1 int
+	var valid, invalid, reversedAxes, rawFields, conversions, skipped, libVectors, libFields, libDecoded, l1 int
 	coverage := make(map[string]int)
 	names := make(map[string]bool)
 	for _, vector := range fixture.Vectors {
@@ -295,6 +295,15 @@ func TestCrosscheck(t *testing.T) {
 				d, err = gad.Decode(b)
 				value = d
 				if err == nil && vector.Valid {
+					if err := gad.Validate(b); err != nil {
+						t.Fatalf("Validate: %v", err)
+					}
+					if err := gad.CheckAxes(d); err != nil {
+						if !errors.Is(err, gad.ErrAxisOrder) {
+							t.Fatalf("CheckAxes: %v", err)
+						}
+						reversedAxes++
+					}
 					encoded, err = d.Encode()
 				}
 			case "velocity":
@@ -384,6 +393,9 @@ func TestCrosscheck(t *testing.T) {
 	}
 	if valid != 676 || invalid != 15 {
 		t.Fatalf("vector counts valid=%d invalid=%d, want 676 and 15", valid, invalid)
+	}
+	if reversedAxes != 86 {
+		t.Errorf("CheckAxes flagged %d valid vectors, want 86", reversedAxes)
 	}
 	for _, typ := range []int{0, 1, 3, 5, 8, 9, 10, 11, 12, 13, 14} {
 		if coverage[fmt.Sprintf("shape/%d", typ)] == 0 {
